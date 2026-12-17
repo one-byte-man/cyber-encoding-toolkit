@@ -19,7 +19,7 @@ _CODEC_FORMATS = ("binary", "hex", "decimal")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    #Create and configure the command-line argument parser.
+    # Create and configure the command-line argument parser.
     parser = argparse.ArgumentParser(
         prog="encodkit",
         description=(
