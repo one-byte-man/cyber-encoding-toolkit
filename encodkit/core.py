@@ -5,6 +5,7 @@ SUPPORTED_FORMATS = ("text", "binary", "hex", "decimal")
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB safety limit to prevent OOM
 MAX_CHAIN_STEPS = 20
 MAX_HEXDUMP_WIDTH = 64
+MAX_INPUT_LENGTH = 1_000_000  # 1M chars safety limit for string-based operations
 
 
 def _clean_whitespace(value: str) -> str:
@@ -93,6 +94,8 @@ def decimal_to_bytes(dec_str: str) -> bytes:
 
 def encode_bytes(data: bytes, fmt: str, spaced: bool = False) -> str:
     target = fmt.strip().lower()
+    if spaced and target != "hex":
+        raise ValueError("The 'spaced' option is only valid for the 'hex' format.")
     if target == "text":
         try:
             return data.decode("utf-8")
@@ -144,6 +147,10 @@ def decode_to_file(
 ) -> Path:
     raw = decode_to_bytes(encoded, fmt)
     out = Path(output_path)
+
+    if out.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {out}")
+
     if out.exists():
         if out.is_dir():
             raise ValueError(f"Output path is a directory: {out}")
@@ -157,6 +164,12 @@ def decode_to_file(
 
 
 def detect_format(value: str) -> list[dict[str, str]]:
+    if len(value) > MAX_INPUT_LENGTH:
+        raise ValueError(
+            f"Input too large for format detection ({len(value):,} chars). "
+            f"Maximum allowed is {MAX_INPUT_LENGTH:,} chars."
+        )
+
     candidates: list[dict[str, str]] = []
     stripped = value.strip()
     if not stripped:
@@ -191,10 +204,7 @@ def run_chain(value: str, steps: list[str]) -> str:
     for i in range(len(normalized) - 1):
         src_fmt = normalized[i]
         dst_fmt = normalized[i + 1]
-        if src_fmt == "text":
-            data = current.encode("utf-8")
-        else:
-            data = decode_to_bytes(current, src_fmt)
+        data = decode_to_bytes(current, src_fmt)
         current = encode_bytes(data, dst_fmt)
 
     return current

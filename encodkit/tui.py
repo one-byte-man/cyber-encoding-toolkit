@@ -34,12 +34,17 @@ def _handle_encode_text() -> None:
     result = encode_text(text, fmt, spaced=spaced)
     console.print(Panel(Text(result), title=f"Encoded ({fmt.upper()})", border_style="green"))
 
+def decode_text(encoded: str, fmt: str) -> str:
+    """Decode an encoded string into UTF-8 text.
 
-def _handle_decode_text() -> None:
-    encoded = Prompt.ask("[bold cyan]Enter encoded string[/bold cyan]")
-    fmt = Prompt.ask("[bold cyan]Source format[/bold cyan]", choices=_TARGET_FORMATS, default="hex")
-    result = decode_text(encoded, fmt)
-    console.print(Panel(Text(result), title=f"Decoded from {fmt.upper()} (UTF-8)", border_style="green"))
+    Raises ValueError if the decoded bytes are not valid UTF-8.
+    Use decode_to_file() to write raw bytes without UTF-8 validation.
+    """
+    raw = decode_to_bytes(encoded, fmt)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Decoded bytes are not valid UTF-8: {exc}") from exc
 
 
 def _handle_encode_file() -> None:
@@ -66,19 +71,32 @@ def _handle_encode_file() -> None:
 
 def _handle_decode_file() -> None:
     encoded_input = Prompt.ask("[bold cyan]Enter encoded string (or path to file containing it)[/bold cyan]").strip('"')
+
+    candidate = Path(encoded_input)
     is_file = False
     try:
-        candidate = Path(encoded_input)
         is_file = candidate.exists() and candidate.is_file()
     except (OSError, ValueError):
         is_file = False
 
-    encoded = _validate_and_read_text(encoded_input) if is_file else encoded_input
+    if is_file:
+        use_file = Confirm.ask(
+            f"[yellow]'{escape(encoded_input)}' exists as a file. Read from this file?[/yellow]",
+            default=True,
+        )
+        encoded = _validate_and_read_text(encoded_input) if use_file else encoded_input
+    else:
+        encoded = encoded_input
 
     fmt = Prompt.ask("[bold cyan]Source format[/bold cyan]", choices=_TARGET_FORMATS, default="hex")
     out_path = Prompt.ask("[bold cyan]Output file path[/bold cyan]", default="decoded.bin").strip('"')
+
+    out_path_obj = Path(out_path)
+    if out_path_obj.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {out_path_obj}")
+
     overwrite = False
-    if Path(out_path).exists():
+    if out_path_obj.exists():
         overwrite = Confirm.ask(
             f"[yellow]'{escape(out_path)}' already exists. Overwrite?[/yellow]", default=False
         )

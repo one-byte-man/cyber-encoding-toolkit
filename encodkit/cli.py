@@ -131,12 +131,16 @@ def main() -> int:
             )
             if args.output:
                 out = Path(args.output)
-                if out.exists() and not args.overwrite:
-                    raise FileExistsError(
-                        f"Output file already exists: {out}. Pass --overwrite to replace it."
-                    )
+                if out.is_symlink():
+                    raise ValueError(f"Refusing to write through a symlink: {out}")
+                if out.exists():
+                    if out.is_dir():
+                        raise ValueError(f"Output path is a directory: {out}")
+                    if not args.overwrite:
+                        raise FileExistsError(
+                            f"Output file already exists: {out}. Pass --overwrite to replace it."
+                        )
                 out.write_text(result, encoding="utf-8")
-                print(f"Saved encoded output to {out}")
             else:
                 print(result)
 
@@ -163,6 +167,8 @@ def main() -> int:
             print(run_chain(args.value, steps))
 
         elif args.command == "hexdump":
+            if args.width <= 0 or args.width > 64:
+                raise ValueError("Hexdump width must be between 1 and 64.")
             data = (
                 args.value.encode("utf-8")
                 if args.text
