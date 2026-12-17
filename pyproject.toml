@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyber-encoding-toolkit"
+version = "1.0.0"
+description = "Cross-platform CLI and interactive TUI toolkit for UTF-8 encoding, decoding, format detection, chained conversions, and hex dumps."
+readme = "README.md"
+license = { file = "MIT" }
+authors = [
+    { name = "Ahmet Akpınar" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/one-byte-man/"
+Repository = "https://github.com/one-byte-man/cyber-encoding-toolkit"
+
+[project.scripts]
+encodkit = "encodkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["encodkit*"]
