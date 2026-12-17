@@ -34,17 +34,12 @@ def _handle_encode_text() -> None:
     result = encode_text(text, fmt, spaced=spaced)
     console.print(Panel(Text(result), title=f"Encoded ({fmt.upper()})", border_style="green"))
 
-def decode_text(encoded: str, fmt: str) -> str:
-    """Decode an encoded string into UTF-8 text.
 
-    Raises ValueError if the decoded bytes are not valid UTF-8.
-    Use decode_to_file() to write raw bytes without UTF-8 validation.
-    """
-    raw = decode_to_bytes(encoded, fmt)
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"Decoded bytes are not valid UTF-8: {exc}") from exc
+def _handle_decode_text() -> None:
+    encoded = Prompt.ask("[bold cyan]Enter encoded string[/bold cyan]")
+    fmt = Prompt.ask("[bold cyan]Source format[/bold cyan]", choices=_TARGET_FORMATS, default="hex")
+    result = decode_text(encoded, fmt)
+    console.print(Panel(Text(result), title=f"Decoded from {fmt.upper()} (UTF-8)", border_style="green"))
 
 
 def _handle_encode_file() -> None:
