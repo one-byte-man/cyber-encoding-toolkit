@@ -1,13 +1,17 @@
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
+from rich.text import Text
 
 from encodkit import __version__
 from encodkit.core import (
     SUPPORTED_FORMATS,
+    _validate_and_read_bytes,
+    _validate_and_read_text,
     decode_text,
     decode_to_file,
     detect_format,
@@ -28,14 +32,14 @@ def _handle_encode_text() -> None:
     if fmt == "hex":
         spaced = Confirm.ask("[bold cyan]Separate hex bytes with spaces?[/bold cyan]", default=False)
     result = encode_text(text, fmt, spaced=spaced)
-    console.print(Panel(result, title=f"Encoded ({fmt.upper()})", border_style="green"))
+    console.print(Panel(Text(result), title=f"Encoded ({fmt.upper()})", border_style="green"))
 
 
 def _handle_decode_text() -> None:
     encoded = Prompt.ask("[bold cyan]Enter encoded string[/bold cyan]")
     fmt = Prompt.ask("[bold cyan]Source format[/bold cyan]", choices=_TARGET_FORMATS, default="hex")
     result = decode_text(encoded, fmt)
-    console.print(Panel(result, title=f"Decoded from {fmt.upper()} (UTF-8)", border_style="green"))
+    console.print(Panel(Text(result), title=f"Decoded from {fmt.upper()} (UTF-8)", border_style="green"))
 
 
 def _handle_encode_file() -> None:
@@ -48,24 +52,42 @@ def _handle_encode_file() -> None:
     result = encode_file(file_path, fmt, spaced=spaced)
     if Confirm.ask("[bold cyan]Save encoded output to a file?[/bold cyan]", default=False):
         out_path = Prompt.ask("[bold cyan]Output file path[/bold cyan]", default=f"encoded.{fmt}.txt").strip('"')
-        Path(out_path).write_text(result, encoding="utf-8")
-        console.print(f"[bold green]Saved encoded output to:[/bold green] {out_path}")
+        out = Path(out_path)
+        if out.exists() and not Confirm.ask(
+            f"[yellow]'{escape(str(out))}' already exists. Overwrite?[/yellow]", default=False
+        ):
+            console.print("[dim]Operation cancelled.[/dim]")
+            return
+        out.write_text(result, encoding="utf-8")
+        console.print(f"[bold green]Saved encoded output to:[/bold green] {escape(out_path)}")
     else:
-        console.print(Panel(result, title=f"File Encoded ({fmt.upper()})", border_style="green"))
+        console.print(Panel(Text(result), title=f"File Encoded ({fmt.upper()})", border_style="green"))
 
 
 def _handle_decode_file() -> None:
     encoded_input = Prompt.ask("[bold cyan]Enter encoded string (or path to file containing it)[/bold cyan]").strip('"')
-    candidate = Path(encoded_input)
-    if candidate.exists() and candidate.is_file():
-        encoded = candidate.read_text(encoding="utf-8")
-    else:
-        encoded = encoded_input
+    is_file = False
+    try:
+        candidate = Path(encoded_input)
+        is_file = candidate.exists() and candidate.is_file()
+    except (OSError, ValueError):
+        is_file = False
+
+    encoded = _validate_and_read_text(encoded_input) if is_file else encoded_input
 
     fmt = Prompt.ask("[bold cyan]Source format[/bold cyan]", choices=_TARGET_FORMATS, default="hex")
     out_path = Prompt.ask("[bold cyan]Output file path[/bold cyan]", default="decoded.bin").strip('"')
-    saved = decode_to_file(encoded, fmt, out_path)
-    console.print(f"[bold green]Decoded bytes written to:[/bold green] {saved}")
+    overwrite = False
+    if Path(out_path).exists():
+        overwrite = Confirm.ask(
+            f"[yellow]'{escape(out_path)}' already exists. Overwrite?[/yellow]", default=False
+        )
+        if not overwrite:
+            console.print("[dim]Operation cancelled.[/dim]")
+            return
+
+    saved = decode_to_file(encoded, fmt, out_path, overwrite=overwrite)
+    console.print(f"[bold green]Decoded bytes written to:[/bold green] {escape(str(saved))}")
 
 
 def _handle_detect() -> None:
@@ -79,7 +101,7 @@ def _handle_detect() -> None:
     table.add_column("Format", style="cyan")
     table.add_column("Decoded Preview (UTF-8)", style="white")
     for item in candidates:
-        table.add_row(item["format"].upper(), item["decoded"])
+        table.add_row(item["format"].upper(), Text(item["decoded"]))
     console.print(table)
 
 
@@ -92,8 +114,8 @@ def _handle_chain() -> None:
     )
     steps = [s.strip() for s in steps_raw.split(",") if s.strip()]
     result = run_chain(value, steps)
-    title = " → ".join(s.upper() for s in steps)
-    console.print(Panel(result, title=f"Chain Result ({title})", border_style="green"))
+    title = " → ".join(escape(s.upper()) for s in steps)
+    console.print(Panel(Text(result), title=f"Chain Result ({title})", border_style="green"))
 
 
 def _handle_hexdump() -> None:
@@ -104,13 +126,8 @@ def _handle_hexdump() -> None:
         title = "Hex Dump (Text - UTF-8)"
     else:
         file_path = Prompt.ask("[bold cyan]Enter file path[/bold cyan]").strip('"')
-        path = Path(file_path)
-        if not path.exists():
-            raise FileNotFoundError(f"File not found: {path}")
-        if not path.is_file():
-            raise ValueError(f"Path is not a file: {path}")
-        data = path.read_bytes()
-        title = f"Hex Dump ({path.name})"
+        data = _validate_and_read_bytes(file_path)
+        title = f"Hex Dump ({escape(Path(file_path).name)})"
 
     if not data:
         console.print("[yellow]Input is empty (0 bytes).[/yellow]")
@@ -123,7 +140,7 @@ def _handle_hexdump() -> None:
     table.add_column("ASCII", style="green", no_wrap=True)
 
     for offset, hex_part, ascii_part in rows:
-        table.add_row(offset, hex_part, ascii_part)
+        table.add_row(offset, hex_part, Text(ascii_part))
     console.print(table)
 
 
@@ -172,5 +189,5 @@ def run_tui() -> None:
                 _handle_chain()
             elif choice == "7":
                 _handle_hexdump()
-        except (FileNotFoundError, PermissionError, ValueError, OSError) as exc:
-            console.print(f"[bold red][ERROR][/bold red] {exc}")
+        except (FileNotFoundError, FileExistsError, PermissionError, ValueError, OSError) as exc:
+            console.print(f"[bold red][ERROR][/bold red] {escape(str(exc))}")

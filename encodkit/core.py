@@ -2,10 +2,35 @@ import re
 from pathlib import Path
 
 SUPPORTED_FORMATS = ("text", "binary", "hex", "decimal")
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB safety limit to prevent OOM
+MAX_CHAIN_STEPS = 20
+MAX_HEXDUMP_WIDTH = 64
 
 
 def _clean_whitespace(value: str) -> str:
     return re.sub(r"\s+", "", value)
+
+
+def _validate_and_read_bytes(file_path: str | Path, max_size: int = MAX_FILE_SIZE) -> bytes:
+    path = Path(file_path)
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"Path is not a file: {path}")
+    size = path.stat().st_size
+    if size > max_size:
+        raise ValueError(
+            f"File is too large ({size:,} bytes). Maximum allowed size is {max_size:,} bytes."
+        )
+    return path.read_bytes()
+
+
+def _validate_and_read_text(file_path: str | Path, max_size: int = MAX_FILE_SIZE) -> str:
+    raw = _validate_and_read_bytes(file_path, max_size=max_size)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Input file is not valid UTF-8 text: {exc}") from exc
 
 
 def bytes_to_binary(data: bytes) -> str:
@@ -69,7 +94,10 @@ def decimal_to_bytes(dec_str: str) -> bytes:
 def encode_bytes(data: bytes, fmt: str, spaced: bool = False) -> str:
     target = fmt.strip().lower()
     if target == "text":
-        return data.decode("utf-8", errors="replace")
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Decoded bytes are not valid UTF-8: {exc}") from exc
     if target == "binary":
         return bytes_to_binary(data)
     if target == "hex":
@@ -105,17 +133,25 @@ def decode_text(encoded: str, fmt: str) -> str:
 
 
 def encode_file(file_path: str | Path, fmt: str, spaced: bool = False) -> str:
-    path = Path(file_path)
-    if not path.exists():
-        raise FileNotFoundError(f"File not found: {path}")
-    if not path.is_file():
-        raise ValueError(f"Path is not a file: {path}")
-    return encode_bytes(path.read_bytes(), fmt, spaced=spaced)
+    return encode_bytes(_validate_and_read_bytes(file_path), fmt, spaced=spaced)
 
 
-def decode_to_file(encoded: str, fmt: str, output_path: str | Path) -> Path:
+def decode_to_file(
+    encoded: str,
+    fmt: str,
+    output_path: str | Path,
+    overwrite: bool = False,
+) -> Path:
     raw = decode_to_bytes(encoded, fmt)
     out = Path(output_path)
+    if out.exists():
+        if out.is_dir():
+            raise ValueError(f"Output path is a directory: {out}")
+        if not overwrite:
+            raise FileExistsError(
+                f"Output file already exists: {out}. Use overwrite option to replace it."
+            )
+
     out.write_bytes(raw)
     return out
 
@@ -141,6 +177,8 @@ def detect_format(value: str) -> list[dict[str, str]]:
 def run_chain(value: str, steps: list[str]) -> str:
     if len(steps) < 2:
         raise ValueError("Chain requires at least two formats (e.g., text,hex).")
+    if len(steps) > MAX_CHAIN_STEPS:
+        raise ValueError(f"Too many chain steps ({len(steps)}). Maximum allowed is {MAX_CHAIN_STEPS}.")
 
     normalized = [s.strip().lower() for s in steps]
     for step in normalized:
@@ -163,8 +201,8 @@ def run_chain(value: str, steps: list[str]) -> str:
 
 
 def generate_hexdump(data: bytes, width: int = 16) -> list[tuple[str, str, str]]:
-    if width <= 0:
-        raise ValueError("Hexdump width must be a positive integer.")
+    if width <= 0 or width > MAX_HEXDUMP_WIDTH:
+        raise ValueError(f"Hexdump width must be between 1 and {MAX_HEXDUMP_WIDTH}.")
 
     rows: list[tuple[str, str, str]] = []
     for offset in range(0, len(data), width):
